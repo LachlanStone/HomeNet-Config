@@ -1,0 +1,109 @@
+#cloud-config
+# cloud-init/user-data.yml
+#
+# Cloud-Init user-data template for Rocky Linux VMs.
+# This file is used during first-boot provisioning (e.g. via Proxmox,
+# VMware, or any cloud provider that supports Cloud-Init).
+#
+# Customise the values below before deploying.
+# Sensitive values (passwords, tokens) should be injected at
+# provisioning time – never committed in plain text.
+
+# ── System settings ───────────────────────────────────────────────────────────
+timezone: Australia/Sydney
+locale: en_AU.UTF-8
+# hostname: rocky-vm          # Override per-VM at provisioning time
+
+# ── NTP ───────────────────────────────────────────────────────────────────────
+# Chrony is used for NTP on Rocky Linux. The configuration will be updated to interntal NTP servers via Ansible after provisioning, but we set some public servers here as a fallback.
+ntp:
+  enabled: true
+  ntp_client: chrony
+  servers:
+    - 0.pool.ntp.org
+    - 1.pool.ntp.org
+    - 2.pool.ntp.org
+
+# ── User accounts ─────────────────────────────────────────────────────────────
+users:
+  - name: ansible
+    gecos: "Ansible service account"
+    groups: [wheel]
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDxi35irpz/hGv63C4IB51HCA8g5nqC8WKnCjSvuJm8a82jJllCCBcNh31DmqRWTdlZmLyA0Ia8VlaSfkso1iXKsPvzDpUk/KgiWgLVpnruftS/N4xKLRTzqmZK+3zZhwDGo57/mX0PFi1D4K9LD6GmQ/CF51KbTfJSgeQ7/Jv1SbEKznQ9Iuw+qwDBeiKVIi4WnHoJ/QmsHqdPjpJCykY7ERZI723zYIiMfmgob2ewyDF0c9QztXdCuYHiF8A0wlpx9yHDDQTCGQ00hM3xtnJp4eLqMgHRj6dLJO0uAG3Q3/C+TtYDXNUg5rlffP1Ffm3rvIIcZh7hjTCnh59xWJta9sJZu2qdefPPW/lDerarJn6CSghq/gJ1g3wBNRMLwROICNtpywOuI7GL6X5EVOmwX3JfNiUZqKLofD+93SAQ3rNQVulWktDGCRZkHA+Hewz9mLsb9GrH1Zmnvz28G6A+KEBg3pir+US34YAky6aEnEbkO9Hpu8VT35yY/jr0jDvMbU7pmFTz/7/VN5pL3evy4mcoTHScDfnBoZYx47AiFIHrRCK5IX4YNq6i3Ixl5DgMBHznKKesLxqtDY5ODBhpoVvkAxOCvelQ5/kFQFri3974LUPjvlRQqcGJkvJVFTn6EiiETY4EQi5Lf4ihxLW9Pgx65o3wKPR4J2bc3ZSzXw== tetio@localhost"
+
+# ── Package management ────────────────────────────────────────────────────────
+package_update: true
+package_upgrade: false      # Full upgrade handled by Ansible maintenance playbook
+packages:
+  - bash-completion
+  - curl
+  - git
+  - python3
+  - python3-pip
+  - vim
+  - wget
+  - qemu-guest-agent
+  - chrony
+  - yum-utils
+  - dnf-utils
+
+
+# ── Files ─────────────────────────────────────────────────────────────────────
+write_files:
+  # Message of the Day (MOTD): Displays at login to inform users of system management and access policies
+  - path: /etc/motd
+    content: |
+      ############################################################
+      #  This system is managed by Ansible / GitLab CI.         #
+      #  Unauthorised access is prohibited.                     #
+      ############################################################
+    owner: root:root
+    permissions: "0644"
+
+  # Kernel hardening: Enables security controls for TCP, ICMP, and core dump restrictions
+  - path: /etc/sysctl.d/99-cloud-init-hardening.conf
+    content: |
+      net.ipv4.tcp_syncookies = 1
+      net.ipv4.conf.all.log_martians = 1
+      net.ipv4.icmp_echo_ignore_broadcasts = 1
+      fs.suid_dumpable = 0
+    owner: root:root
+    permissions: "0644"
+
+  # Disable default cloud-init users: Prevents creation of cloud user accounts on first boot
+  - path: /etc/cloud/cloud.cfg.d/99-disable-users.cfg
+    content: ""
+
+  # Kernel tuning for virtualization: Optimizes VM performance on Proxmox
+  - path: /etc/sysctl.d/99-proxmox.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      vm.swappiness=10
+      vm.vfs_cache_pressure=75
+      vm.dirty_background_bytes=67108864
+      vm.dirty_bytes=268435456
+      net.core.default_qdisc=fq
+      net.ipv4.tcp_congestion_control=bbr
+      net.core.rmem_default=262144
+      net.core.wmem_default=262144
+      net.core.rmem_max=33554432
+      net.core.wmem_max=33554432
+      net.ipv4.tcp_rmem=4096 262144 33554432
+      net.ipv4.tcp_wmem=4096 65536 33554432
+
+# ── Commands ──────────────────────────────────────────────────────────────────
+runcmd:
+  - sysctl --system
+  - systemctl enable --now firewalld
+  - firewall-cmd --permanent --add-service=ssh
+  - firewall-cmd --reload
+
+# ── Final message ─────────────────────────────────────────────────────────────
+final_message: |
+  Cloud-Init provisioning complete on $HOSTNAME.
+  Ansible will take over configuration management from this point.
